@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # only for the keep-the-schedule-on step
 
 concurrency:
   group: my-tv-release
@@ -28,6 +29,12 @@ jobs:
         with:
           ref: my-tv
           fetch-depth: 0
+
+      # GitHub switches a public repo's schedule off after 60 days without activity, and this workflow no longer
+      # pushes commits. Enabling the workflow again on each run restarts that count.
+      - name: Keep the weekly schedule switched on
+        continue-on-error: true
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/mytv-release.yml/enable" && echo "schedule kept on"
 
       - name: Rebase on the original repo's latest release
         id: sync
