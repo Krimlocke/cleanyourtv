@@ -1,4 +1,4 @@
-# my-tv fork: once a week, rebase onto the original repo's latest RELEASE (not its main branch), build the
+# my-tv fork: once a week, and on every push, rebase (in the runner only) onto the original repo's latest RELEASE (not its main branch), build the
 # launcher and publish it as a Release
 # (tag build-<versionCode>, asset cleanyourtv-launcher.apk) for the launcher's built-in updater.
 name: my-tv release
@@ -12,7 +12,6 @@ on:
 
 permissions:
   contents: write
-  issues: write
 
 concurrency:
   group: my-tv-release
@@ -35,30 +34,26 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ "${{ github.event_name }}" = "push" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          MINE=$(git rev-parse --short=12 HEAD)
           TAG=$(gh api repos/Gathin23/cleanyourtv/releases/latest --jq .tag_name)
           if [ -z "$TAG" ]; then echo "::error::Could not read the original repo's latest release"; exit 1; fi
           echo "Original repo's latest release: $TAG"
-          git remote add upstream https://github.com/Gathin23/cleanyourtv.git
-          git fetch --no-tags upstream "refs/tags/$TAG:refs/tags/upstream-$TAG"
-          BASE="upstream-$TAG"
-          if git merge-base --is-ancestor "$BASE" HEAD; then
-            echo "my-tv already includes $TAG."
-            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-              echo "build=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "build=false" >> "$GITHUB_OUTPUT"
-            fi
+          STAMP="my-tv $MINE on $TAG"
+          if [ "${{ github.event_name }}" = "schedule" ] && gh release view --json body --jq .body | grep -qF "$STAMP"; then
+            echo "The latest build is already $STAMP."
+            echo "build=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git rebase "$BASE"; then
-            git push --force-with-lease origin HEAD:my-tv
+          git remote add upstream https://github.com/Gathin23/cleanyourtv.git
+          git fetch --no-tags upstream "refs/tags/$TAG:refs/tags/upstream-$TAG"
+          # The rebased branch is built here and never pushed: this workflow's token may not push commits that
+          # change .github/workflows, and the original repo's releases do. my-tv itself keeps only our commits.
+          if git rebase "upstream-$TAG"; then
+            echo "STAMP=$STAMP" >> "$GITHUB_ENV"
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             git rebase --abort
-            title="Original repo release $TAG conflicts with my-tv"
-            gh issue create --title "$title" --body "Rebasing my-tv onto Gathin23/cleanyourtv release $TAG hit a conflict. On the PC: git fetch upstream --tags; git rebase $TAG; fix the files; git rebase --continue; git push --force-with-lease." || true
-            echo "::error::$title"
+            echo "::error::Original repo release $TAG conflicts with my-tv. On the PC: git fetch upstream --tags; git rebase $TAG; fix the files; git rebase --continue; git push --force-with-lease."
             exit 1
           fi
 
@@ -126,5 +121,5 @@ jobs:
           cp launcher/app/build/outputs/apk/release/app-release.apk cleanyourtv-launcher.apk
           gh release create "build-$VC" cleanyourtv-launcher.apk \
             --title "Build $VC" \
-            --notes "my-tv at $(git rev-parse --short HEAD)" \
+            --notes "$STAMP" \
             --latest
